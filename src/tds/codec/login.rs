@@ -202,6 +202,10 @@ impl<'a> LoginMessage<'a> {
         self.app_name = name.into();
     }
 
+    pub fn packet_size(&mut self, packet_size: u32) {
+        self.packet_size = packet_size;
+    }
+
     pub fn db_name(&mut self, db_name: impl Into<Cow<'a, str>>) {
         self.db_name = db_name.into();
     }

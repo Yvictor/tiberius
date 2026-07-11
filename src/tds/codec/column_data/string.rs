@@ -20,6 +20,12 @@ where
     match (data, ty) {
         // Codepages other than UTF
         (Some(buf), BigChar) | (Some(buf), BigVarChar) => {
+            if buf.is_ascii() {
+                // ASCII is valid UTF-8 in every supported SQL Server codepage.
+                // Reuse the wire allocation instead of decoding into a second
+                // String allocation.
+                return Ok(Some(unsafe { String::from_utf8_unchecked(buf) }.into()));
+            }
             let collation = collation.as_ref().unwrap();
             let encoder = collation.encoding()?;
 

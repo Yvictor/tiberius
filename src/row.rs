@@ -12,6 +12,16 @@ pub struct Column {
     pub(crate) column_type: ColumnType,
 }
 
+/// Receives decoded cells without materializing an intermediate [`Row`].
+pub trait RowSink {
+    /// Called immediately before the first cell of a row.
+    fn start_row(&mut self) -> Result<(), String>;
+    /// Receives one decoded cell in wire order.
+    fn append_cell(&mut self, index: usize, value: ColumnData<'static>) -> Result<(), String>;
+    /// Called after the final cell of a row.
+    fn finish_row(&mut self) -> Result<(), String>;
+}
+
 impl Column {
     /// Construct a new Column.
     pub fn new(name: String, column_type: ColumnType) -> Self {
@@ -309,6 +319,11 @@ impl Row {
     /// Return an iterator over row column-value pairs.
     pub fn cells(&self) -> impl Iterator<Item = (&Column, &ColumnData<'static>)> {
         self.columns().iter().zip(self.data.iter())
+    }
+
+    /// Decoded values in column order.
+    pub fn values(&self) -> &[ColumnData<'static>] {
+        self.data.as_slice()
     }
 
     /// The result set number, starting from zero and increasing if the stream

@@ -106,6 +106,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                 config.host,
                 config.application_name,
                 config.readonly,
+                config.packet_size,
                 prelogin,
             )
             .await?;
@@ -293,9 +294,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         server_name: Option<String>,
         application_name: Option<String>,
         readonly: bool,
+        packet_size: u32,
         prelogin: PreloginMessage,
     ) -> crate::Result<Self> {
         let mut login_message = LoginMessage::new();
+        login_message.packet_size(packet_size);
 
         if let Some(db) = db {
             login_message.db_name(db);
@@ -461,6 +464,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             event!(Level::INFO, "TLS handshake successful");
 
             let transport = Framed::new(MaybeTlsStream::Tls(stream), PacketCodec);
+            let mut parts = transport.into_parts();
+            parts.read_buffer.reserve(64 * 1024);
+            let transport = Framed::from_parts(parts);
 
             Ok(Self {
                 transport,

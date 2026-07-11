@@ -1,7 +1,7 @@
 mod bytes_mut_with_data_columns;
 mod into_row;
 use crate::tds::codec::encode::Encode;
-use crate::{tds::codec::ColumnData, BytesMutWithTypeInfo, SqlReadBytes, TokenType};
+use crate::{tds::codec::ColumnData, BytesMutWithTypeInfo, RowSink, SqlReadBytes, TokenType};
 use bytes::BufMut;
 pub(crate) use bytes_mut_with_data_columns::BytesMutWithDataColumns;
 use futures_util::io::AsyncReadExt;
@@ -76,6 +76,11 @@ impl<'a> TokenRow<'a> {
         self.data.iter()
     }
 
+    /// Returns the decoded column values in wire order.
+    pub fn as_slice(&self) -> &[ColumnData<'a>] {
+        &self.data
+    }
+
     /// True if row has no columns.
     pub fn is_empty(&self) -> bool {
         self.data.is_empty()
@@ -94,6 +99,45 @@ impl<'a> TokenRow<'a> {
 }
 
 impl TokenRow<'static> {
+    pub(crate) async fn decode_into<R, S>(src: &mut R, sink: &mut S) -> crate::Result<()>
+    where
+        R: SqlReadBytes + Unpin,
+        S: RowSink,
+    {
+        let col_meta = src.context().last_meta().unwrap();
+        sink.start_row()
+            .map_err(|error| crate::Error::Conversion(error.into()))?;
+        for (index, column) in col_meta.columns.iter().enumerate() {
+            let data = ColumnData::decode(src, &column.base.ty).await?;
+            sink.append_cell(index, data)
+                .map_err(|error| crate::Error::Conversion(error.into()))?;
+        }
+        sink.finish_row()
+            .map_err(|error| crate::Error::Conversion(error.into()))
+    }
+
+    pub(crate) async fn decode_nbc_into<R, S>(src: &mut R, sink: &mut S) -> crate::Result<()>
+    where
+        R: SqlReadBytes + Unpin,
+        S: RowSink,
+    {
+        let col_meta = src.context().last_meta().unwrap();
+        let row_bitmap = RowBitmap::decode(src, col_meta.columns.len()).await?;
+        sink.start_row()
+            .map_err(|error| crate::Error::Conversion(error.into()))?;
+        for (index, column) in col_meta.columns.iter().enumerate() {
+            let data = if row_bitmap.is_null(index) {
+                column.base.null_value()
+            } else {
+                ColumnData::decode(src, &column.base.ty).await?
+            };
+            sink.append_cell(index, data)
+                .map_err(|error| crate::Error::Conversion(error.into()))?;
+        }
+        sink.finish_row()
+            .map_err(|error| crate::Error::Conversion(error.into()))
+    }
+
     /// Normal row. We'll read the metadata what we've cached and parse columns
     /// based on that.
     pub(crate) async fn decode<R>(src: &mut R) -> crate::Result<Self>

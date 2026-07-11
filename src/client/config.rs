@@ -32,6 +32,7 @@ pub struct Config {
     pub(crate) trust: TrustConfig,
     pub(crate) auth: AuthMethod,
     pub(crate) readonly: bool,
+    pub(crate) packet_size: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -65,6 +66,7 @@ impl Default for Config {
             trust: TrustConfig::Default,
             auth: AuthMethod::None,
             readonly: false,
+            packet_size: 32_767,
         }
     }
 }
@@ -169,6 +171,12 @@ impl Config {
     /// - Defaults to `false`.
     pub fn readonly(&mut self, readnoly: bool) {
         self.readonly = readnoly;
+    }
+
+    /// Sets the requested TDS packet size used after login.
+    pub fn packet_size(&mut self, packet_size: u32) {
+        assert!((512..=32_767).contains(&packet_size));
+        self.packet_size = packet_size;
     }
 
     pub(crate) fn get_host(&self) -> &str {

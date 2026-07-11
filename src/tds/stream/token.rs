@@ -5,7 +5,7 @@ use crate::{
         TokenColMetaData, TokenDone, TokenEnvChange, TokenError, TokenFeatureExtAck, TokenInfo,
         TokenLoginAck, TokenOrder, TokenReturnValue, TokenRow,
     },
-    Error, SqlReadBytes, TokenType,
+    Error, RowSink, SqlReadBytes, TokenType,
 };
 use futures_util::{
     io::{AsyncRead, AsyncWrite},
@@ -42,6 +42,66 @@ impl<'a, S> TokenStream<'a, S>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
+    pub(crate) async fn consume_into<T: RowSink>(mut self, sink: &mut T) -> crate::Result<()> {
+        while !self.conn.is_eof() {
+            let ty_byte = self.conn.read_u8().await?;
+            let ty = TokenType::try_from(ty_byte)
+                .map_err(|_| Error::Protocol(format!("invalid token type {:x}", ty_byte).into()))?;
+            match ty {
+                TokenType::Row => TokenRow::decode_into(self.conn, sink).await?,
+                TokenType::NbcRow => TokenRow::decode_nbc_into(self.conn, sink).await?,
+                TokenType::ReturnStatus => {
+                    self.get_return_status().await?;
+                }
+                TokenType::ColMetaData => {
+                    self.get_col_metadata().await?;
+                }
+                TokenType::Done => {
+                    self.get_done_value().await?;
+                }
+                TokenType::DoneProc => {
+                    self.get_done_proc_value().await?;
+                }
+                TokenType::DoneInProc => {
+                    self.get_done_in_proc_value().await?;
+                }
+                TokenType::ReturnValue => {
+                    self.get_return_value().await?;
+                }
+                TokenType::Error => {
+                    self.get_error().await?;
+                }
+                TokenType::Order => {
+                    self.get_order().await?;
+                }
+                TokenType::EnvChange => {
+                    self.get_env_change().await?;
+                }
+                TokenType::Info => {
+                    self.get_info().await?;
+                }
+                TokenType::LoginAck => {
+                    self.get_login_ack().await?;
+                }
+                TokenType::Sspi => {
+                    self.get_sspi().await?;
+                }
+                TokenType::FeatureExtAck => {
+                    self.get_feature_ext_ack().await?;
+                }
+                _ => {
+                    return Err(Error::Protocol(
+                        format!("token {ty:?} is not supported").into(),
+                    ))
+                }
+            }
+        }
+        match self.last_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
     pub(crate) fn new(conn: &'a mut Connection<S>) -> Self {
         Self {
             conn,
